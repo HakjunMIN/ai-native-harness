@@ -427,6 +427,34 @@ test('repeated snapshot and session warnings are summarized once with a count', 
   assert.deepEqual(noisy.warnings, ['Unsupported Copilot transcript schema (×2)']);
 });
 
+test('sessions in a Git workspace without harness runs are listed with no run', async t => {
+  const repo = canonicalRepo(t);
+  const homeDir = homeDirectory(t);
+  writeCopilotSession(homeDir, {
+    id: 'plain-repo',
+    cwd: repo,
+    records: [
+      assistantMessage('plain-early', '2026-11-26T10:00:30.000Z', 'Looking at the code.'),
+      toolStart('plain-tool', '2026-11-26T10:01:00.000Z', 'npm test'),
+      toolDone('plain-tool', '2026-11-26T10:01:30.000Z', false),
+      assistantMessage('plain-late', '2026-11-26T10:02:00.000Z', 'The tests fail.')
+    ]
+  });
+  const snapshot = await loadDashboardSnapshot({ homeDir, env: { AI_NATIVE_HARNESS_CONFIG_HOME: join(homeDir, 'config') } });
+  assert.equal(snapshot.workspaces.length, 1);
+  const [workspace] = snapshot.workspaces;
+  assert.equal(workspace.id, repo);
+  assert.deepEqual(workspace.runs, []);
+  assert.deepEqual(workspace.sessions.map(session => [session.id, session.runId, session.associationSource]),
+    [['plain-repo', null, null]]);
+  // Only the latest event and failures are kept, which is all the UI reads for a session without runs.
+  const events = workspace.sessions[0].events;
+  assert.equal(events.at(-1).excerpt, 'The tests fail.');
+  assert.ok(events.some(event => event.outcome === 'failed'));
+  assert.ok(!events.some(event => event.excerpt === 'Looking at the code.'));
+  assert.ok(!snapshot.warnings.some(warning => /No harness runs/.test(warning)));
+});
+
 test('sessions sharing a working directory resolve its Git workspace once per snapshot', {
   skip: process.platform === 'win32' && 'uses a POSIX git shim on PATH'
 }, async t => {

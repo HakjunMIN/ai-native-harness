@@ -145,6 +145,13 @@ steps: refreshing the installation and, optionally, switching work in progress.
 For switching installation modes (copy ↔ shared), pinning a version, and conflicts, see
 [Installation](docs/install.md#업데이트충돌기존-설치).
 
+### Session Dashboard VS Code Extension (Optional)
+
+A standalone extension opens the local agent session and SDLC run dashboard in a VS Code
+tab. It works independently of the harness installation; once installed, it needs no
+harness checkout, Node.js, or local port (Git is still required). For building, installing, and scope, see the
+[dashboard VS Code extension guide](docs/vscode-dashboard-extension.md) (Korean).
+
 ## Getting Started
 
 Run **`sdlc-setup` once** in the target repository. It reads the repository, CI, and
@@ -321,6 +328,7 @@ The linked guides retain their existing language.
 | [Go Backend](skills/go-backend/SKILL.md) and [Go Testing](skills/go-testing/SKILL.md) | Go BFF/backend implementation and `go test` evidence. [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang) is retrieved only as a non-authoritative checklist. |
 | [SigNoz OSS](skills/signoz-oss/SKILL.md), [ClickStack](skills/clickstack/SKILL.md), [Mimir OSS](skills/mimir-oss/SKILL.md), and [Prometheus Query API](skills/prometheus-query-api/SKILL.md) | Observability storage and query-service operations and alternative evaluation. Nothing is installed or migrated automatically without an approved decision. |
 | [Local SDLC run dashboard](docs/dashboard.md) | Session-to-run linking, VS Code links and resume commands, alerts, refresh intervals, storage locations, and per-OS use. |
+| [Dashboard VS Code extension](docs/vscode-dashboard-extension.md) | Building and installing the standalone VSIX, differences from the browser version, remote development, security scope, and removal (Korean). |
 
 ## Package Development
 

@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+- Add a standalone VS Code extension for the session dashboard.
+  `npm run dashboard:vscode` builds `dist/ai-native-harness-dashboard-<version>.vsix`,
+  which bundles the dashboard runtime and assets. The extension renders in a Webview
+  with no local port and needs no harness checkout or Node.js after installation
+  (Git must be on PATH to group sessions by workspace).
+  `npm run test:vscode` smoke-tests it in a temporary VS Code profile. See
+  `docs/vscode-dashboard-extension.md`.
+- The dashboard now lists sessions from Git workspaces without harness runs, labeled
+  "하네스 run 없음". It keeps only their latest and failed events, and leaves them out of
+  the run-unlinked filter and the link panel. Previously these workspaces were omitted.
+- Session link and unlink logic moved from `scripts/dashboard/server.mjs` to
+  `scripts/dashboard/actions.mjs` so the server and the extension share it; the HTTP API
+  is unchanged.
+
 ## [0.3.1]
 
 Released on `main` on 2026-11-28 on top of `2ed93dc`. Tag `0.3.1` includes

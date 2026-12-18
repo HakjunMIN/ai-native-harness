@@ -138,6 +138,12 @@ curl -fsSL 'https://raw.githubusercontent.com/HakjunMIN/ai-native-harness/main/i
 설치 방식 전환(복사↔공유), 버전 고정, 충돌 처리는
 [설치 안내](docs/install.md#업데이트충돌기존-설치)를 참고하세요.
 
+### 세션 대시보드 VS Code 확장 (선택)
+
+로컬 에이전트 세션과 SDLC run 대시보드를 VS Code 탭에서 여는 독립 확장입니다. 하네스 설치와
+별개로 동작하며, 설치 후에는 하네스 체크아웃이나 Node.js, 로컬 포트가 필요하지 않습니다(Git은 필요).
+빌드·설치·동작 범위는 [대시보드 VS Code 확장 안내](docs/vscode-dashboard-extension.md)를 참고하세요.
+
 ## 시작
 
 대상 저장소에서 **최초 한 번 `sdlc-setup`**을 실행합니다. 저장소·CI·배포 대상은 `gh`·`az`·
@@ -290,6 +296,7 @@ dev/staging 프로모션, 실제 prod values 변경·머지와 ArgoCD sync는 �
 | [Go Backend](skills/go-backend/SKILL.md) · [Go Testing](skills/go-testing/SKILL.md) | Go BFF·백엔드 구현과 `go test` 증거. [samber/cc-skills-golang](https://github.com/samber/cc-skills-golang)은 비공식 체크리스트로만 조회합니다. |
 | [SigNoz OSS](skills/signoz-oss/SKILL.md) · [ClickStack](skills/clickstack/SKILL.md) · [Mimir OSS](skills/mimir-oss/SKILL.md) · [Prometheus Query API](skills/prometheus-query-api/SKILL.md) | 관측성 저장소·쿼리 서비스 운영과 대안 평가. 승인된 결정 없이 자동 설치·운영 전환하지 않습니다. |
 | [로컬 SDLC run 대시보드](docs/dashboard.md) | 세션·run 연결, VS Code 열기·명령 복사, 알림, 새로고침 주기, 저장 위치와 OS별 실행 |
+| [대시보드 VS Code 확장](docs/vscode-dashboard-extension.md) | 하네스와 독립된 VSIX 빌드·설치, 브라우저 버전과 차이, 원격 개발 동작, 보안 범위와 제거 |
 
 ## 패키지 개발
 

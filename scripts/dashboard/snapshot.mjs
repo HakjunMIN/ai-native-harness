@@ -64,6 +64,19 @@ function lastActivity(events, fallback) {
   }, fallback ?? null);
 }
 
+// Without runs the UI reads only a session's latest event and its failures, so other events are dropped to keep the snapshot small.
+function runlessSessionEvents(events) {
+  const time = event => {
+    const at = Date.parse(event.at ?? '');
+    return Number.isFinite(at) ? at : 0;
+  };
+  let latest = -1;
+  events.forEach((event, index) => {
+    if (latest < 0 || time(event) >= time(events[latest])) latest = index;
+  });
+  return events.filter((event, index) => index === latest || event.outcome === 'failed');
+}
+
 export async function loadDashboardSnapshot({ homeDir = homedir(), env = process.env, maxBytes } = {}) {
   const warnings = [];
   let associations = [];
@@ -89,7 +102,6 @@ export async function loadDashboardSnapshot({ homeDir = homedir(), env = process
   const runCache = new Map();
   const rootCache = new Map();
   const withoutGit = new Map();
-  const runlessRoots = new Set();
   for (const { adapter, session } of discovered) {
     if (!rootCache.has(session.cwd)) rootCache.set(session.cwd, gitRoot(session.cwd));
     const root = rootCache.get(session.cwd);
@@ -101,12 +113,8 @@ export async function loadDashboardSnapshot({ homeDir = homedir(), env = process
       try { runCache.set(root, await loadRuns(root)); }
       catch { runCache.set(root, []); }
     }
+    // Workspaces without harness runs still list their sessions so the dashboard works without the harness.
     const runs = runCache.get(root);
-    if (!runs.length) {
-      if (!runlessRoots.has(root)) warnings.push(`No harness runs were found for workspace ${root}.`);
-      runlessRoots.add(root);
-      continue;
-    }
     let workspace = workspaces.get(root);
     if (!workspace) {
       workspace = { id: root, path: session.cwd, sessions: [], runs };
@@ -140,6 +148,7 @@ export async function loadDashboardSnapshot({ homeDir = homedir(), env = process
       associationSource = runId ? 'activity' : null;
     }
     const questions = questionEvents(events);
+    if (!runs.length) events = runlessSessionEvents(events);
     workspace.sessions.push({
       host: adapter.host,
       id: session.id,

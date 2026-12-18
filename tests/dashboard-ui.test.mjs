@@ -164,7 +164,8 @@ test('session grid filters by workspace host and attention', async () => {
   assert.deepEqual(ids({ filter: 'approval' }), ['copilot:same-id']);
   assert.deepEqual(ids({ filter: 'question' }), ['claude:question']);
   assert.deepEqual(ids({ filter: 'failed' }), ['codex:failed']);
-  assert.deepEqual(ids({ filter: 'unlinked' }), ['copilot:unlinked', 'codex:same-id']);
+  // A workspace without harness runs has nothing to link to, so its sessions are not "run 미연결".
+  assert.deepEqual(ids({ filter: 'unlinked' }), ['copilot:unlinked']);
 });
 
 test('session grid paginates eight items without losing the total', async () => {
@@ -531,4 +532,65 @@ test('dashboard command and privacy limits are documented in both READMEs', asyn
       assert.ok(readme.toLowerCase().includes(requirement.toLowerCase()), `${name} is missing: ${requirement}`);
     }
   }
+});
+
+test('inside a VS Code Webview the dashboard talks to the extension host instead of HTTP', async () => {
+  const app = await readAsset('app.js');
+  const { createDashboardTransport } = await import(`data:text/javascript;base64,${Buffer.from(app).toString('base64')}`);
+  const posted = [];
+  const listeners = [];
+  let saved = { other: 'kept' };
+  const scope = {
+    acquireVsCodeApi: () => ({
+      postMessage: message => posted.push(message),
+      getState: () => saved,
+      setState: value => { saved = value; }
+    }),
+    addEventListener: (type, listener) => { if (type === 'message') listeners.push(listener); },
+    fetch: () => { throw new Error('HTTP must not be used in the Webview'); }
+  };
+  const reply = message => listeners.forEach(listener => listener({ data: message }));
+  const transport = createDashboardTransport(scope);
+  assert.equal(transport.kind, 'vscode');
+
+  const snapshot = transport.loadSnapshot();
+  const link = transport.linkSession({ host: 'copilot', sessionId: 's1', runId: 'r1' });
+  assert.deepEqual(posted.map(({ method, params }) => [method, params]), [
+    ['snapshot', undefined],
+    ['link', { host: 'copilot', sessionId: 's1', runId: 'r1' }]
+  ]);
+  reply({ type: 'response', id: posted[1].id, ok: false, status: 409 });
+  reply({ type: 'response', id: posted[0].id, ok: true, status: 200, value: { workspaces: [], warnings: [] } });
+  assert.deepEqual(await link, { ok: false, status: 409, value: null });
+  assert.deepEqual(await snapshot, { ok: true, status: 200, value: { workspaces: [], warnings: [] } });
+
+  assert.equal(transport.openLink('vscode://file/work/app?windowId=_blank'), true);
+  assert.deepEqual(posted.at(-1).params, { href: 'vscode://file/work/app?windowId=_blank' });
+
+  const copy = transport.copyText('copilot --resume s1');
+  reply({ type: 'response', id: posted.at(-1).id, ok: false, status: 400, error: 'Text too long' });
+  await assert.rejects(copy, /Text too long/);
+
+  transport.writeSetting('interval', 30000);
+  assert.deepEqual(saved, { other: 'kept', interval: '30000' });
+  assert.equal(transport.readSetting('interval'), '30000');
+});
+
+test('in a browser the dashboard keeps using the loopback HTTP API and native links', async () => {
+  const app = await readAsset('app.js');
+  const { createDashboardTransport } = await import(`data:text/javascript;base64,${Buffer.from(app).toString('base64')}`);
+  const calls = [];
+  const transport = createDashboardTransport({
+    fetch: async (url, init) => {
+      calls.push([url, init?.method ?? 'GET']);
+      return { ok: true, status: 200, json: async () => ({ removed: true }) };
+    },
+    localStorage: { getItem: () => '10000', setItem: () => {} }
+  });
+  assert.equal(transport.kind, 'browser');
+  await transport.loadSnapshot();
+  await transport.unlinkSession({ host: 'codex', sessionId: 'a b' });
+  assert.deepEqual(calls, [['/api/dashboard', 'GET'], ['/api/associations?host=codex&sessionId=a+b', 'DELETE']]);
+  assert.equal(transport.openLink('vscode://file/work'), false);
+  assert.equal(transport.readSetting('interval'), '10000');
 });

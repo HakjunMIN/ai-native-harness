@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadDashboardSnapshot } from './snapshot.mjs';
-import { removeAssociation, saveAssociation } from './associations.mjs';
+import { linkSession, unlinkSession } from './actions.mjs';
 import { isWithinDirectory } from './model.mjs';
 
 const dashboardRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../dashboard');
@@ -15,7 +15,6 @@ const assets = new Map([
   ['/assets/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/assets/styles.css', ['styles.css', 'text/css; charset=utf-8']]
 ]);
-const hosts = new Set(['copilot', 'claude', 'codex']);
 
 function send(response, status, body, contentType = 'text/plain; charset=utf-8') {
   response.writeHead(status, {
@@ -71,24 +70,6 @@ async function readJson(request) {
   } catch {
     return { status: 400 };
   }
-}
-
-function validAssociationBody(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const keys = Object.keys(value).sort();
-  return keys.length === 3 && keys[0] === 'host' && keys[1] === 'runId' && keys[2] === 'sessionId' &&
-    hosts.has(value.host) && typeof value.sessionId === 'string' && value.sessionId.trim().length > 0 &&
-    value.sessionId.length <= 256 && typeof value.runId === 'string';
-}
-
-function findCurrentAssociation(snapshot, { host, sessionId, runId }) {
-  for (const workspace of snapshot.workspaces) {
-    const session = workspace.sessions.find(item => item.host === host && item.id === sessionId);
-    if (!session) continue;
-    const run = workspace.runs.find(item => item.id === runId);
-    if (run) return workspace;
-  }
-  return null;
 }
 
 async function serveAsset(response, pathname, assetRoot) {
@@ -168,30 +149,10 @@ export function createDashboardHandler({
           send(response, parsed.status, parsed.status === 413 ? 'Request body too large' : 'Invalid JSON body');
           return;
         }
-        if (!validAssociationBody(parsed.value)) {
-          send(response, 400, 'Invalid association');
-          return;
-        }
         try {
-          const snapshot = await loadDashboardSnapshot({ homeDir, env });
-          const workspace = findCurrentAssociation(snapshot, parsed.value);
-          if (!workspace) {
-            send(response, 409, 'Session and run must belong to the same current workspace');
-            return;
-          }
-          await saveAssociation({
-            homeDir,
-            env,
-            host: parsed.value.host,
-            sessionId: parsed.value.sessionId,
-            workspaceRoot: workspace.id,
-            runId: parsed.value.runId
-          });
-          send(response, 200, JSON.stringify({
-            host: parsed.value.host,
-            sessionId: parsed.value.sessionId,
-            runId: parsed.value.runId
-          }), 'application/json; charset=utf-8');
+          const result = await linkSession({ homeDir, env, body: parsed.value });
+          if (result.status !== 200) send(response, result.status, result.message);
+          else send(response, 200, JSON.stringify(result.value), 'application/json; charset=utf-8');
         } catch {
           send(response, 500, 'Unable to save dashboard association');
         }
@@ -202,16 +163,16 @@ export function createDashboardHandler({
           send(response, 403, 'Same-origin mutation required');
           return;
         }
-        const host = target.searchParams.get('host');
-        const sessionId = target.searchParams.get('sessionId');
-        if (target.searchParams.size !== 2 || !hosts.has(host) ||
-            typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 256) {
+        if (target.searchParams.size !== 2) {
           send(response, 400, 'Invalid association identity');
           return;
         }
         try {
-          await removeAssociation({ homeDir, env, host, sessionId });
-          send(response, 200, JSON.stringify({ removed: true }), 'application/json; charset=utf-8');
+          const result = await unlinkSession({
+            homeDir, env, host: target.searchParams.get('host'), sessionId: target.searchParams.get('sessionId')
+          });
+          if (result.status !== 200) send(response, result.status, result.message);
+          else send(response, 200, JSON.stringify(result.value), 'application/json; charset=utf-8');
         } catch {
           send(response, 500, 'Unable to remove dashboard association');
         }

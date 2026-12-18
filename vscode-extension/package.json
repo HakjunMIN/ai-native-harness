@@ -1,0 +1,43 @@
+{
+  "name": "ai-native-harness-dashboard",
+  "displayName": "SDLC Session Dashboard",
+  "description": "Read-only dashboard of local GitHub Copilot CLI, Claude Code, and Codex sessions, with SDLC run progress when the ai-native-harness is used.",
+  "version": "0.0.0",
+  "publisher": "ai-native-harness",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HakjunMIN/ai-native-harness.git"
+  },
+  "engines": {
+    "vscode": "^1.101.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.cjs",
+  "files": [
+    "extension.cjs",
+    "host.cjs",
+    "README.md",
+    "runtime/**"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": true
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "aiNativeHarness.openDashboard",
+        "title": "SDLC 대시보드 열기",
+        "category": "SDLC Dashboard"
+      }
+    ]
+  }
+}

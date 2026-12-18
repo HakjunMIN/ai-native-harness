@@ -44,6 +44,7 @@ const state = {
   snapshotAlertsOpen: false
 };
 const $ = id => document.getElementById(id);
+let transport = null;
 
 export function getDashboardRegion(documentRef, name) {
   return documentRef.querySelector(`[data-region="${name}"]`);
@@ -80,6 +81,89 @@ export function createSessionResumeCommand(host, sessionId) {
   const prefix = Object.hasOwn(commands, host) ? commands[host] : null;
   if (!prefix || typeof sessionId !== 'string' || !/^[A-Za-z0-9._-]+$/.test(sessionId)) return null;
   return `${prefix} ${sessionId}`;
+}
+
+function browserTransport(scope) {
+  const storage = () => scope.localStorage;
+  const result = async response => ({
+    ok: response.ok,
+    status: response.status,
+    value: response.ok ? await response.json() : null
+  });
+  return {
+    kind: 'browser',
+    loadSnapshot: async () => result(await scope.fetch('/api/dashboard', { cache: 'no-store' })),
+    linkSession: async body => result(await scope.fetch('/api/associations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })),
+    unlinkSession: async ({ host, sessionId }) =>
+      result(await scope.fetch(`/api/associations?${new URLSearchParams({ host, sessionId })}`, { method: 'DELETE' })),
+    async copyText(text) {
+      const clipboard = scope.navigator?.clipboard;
+      if (!clipboard?.writeText) throw new Error('이 브라우저에서 클립보드 복사를 지원하지 않습니다.');
+      await clipboard.writeText(text);
+    },
+    // The browser follows the anchor itself.
+    openLink: () => false,
+    readSetting(key) {
+      try { return storage().getItem(key); } catch { return null; }
+    },
+    writeSetting(key, value) {
+      try {
+        storage().setItem(key, String(value));
+      } catch {
+        // Storage can be unavailable in private windows; the choice still applies to this page.
+      }
+    }
+  };
+}
+
+// The VS Code Webview has no HTTP endpoint; the extension host answers each request over postMessage.
+function webviewTransport(api, scope) {
+  const pending = new Map();
+  let nextId = 0;
+  scope.addEventListener('message', event => {
+    const message = event.data;
+    if (message?.type !== 'response' || !pending.has(message.id)) return;
+    const resolveResponse = pending.get(message.id);
+    pending.delete(message.id);
+    resolveResponse(message);
+  });
+  const call = (method, params) => new Promise(resolveResponse => {
+    nextId += 1;
+    pending.set(nextId, resolveResponse);
+    api.postMessage({ type: 'request', id: nextId, method, params });
+  });
+  const result = message => ({ ok: message.ok === true, status: message.status, value: message.value ?? null });
+  const settings = () => {
+    const current = api.getState();
+    return current && typeof current === 'object' ? current : {};
+  };
+  return {
+    kind: 'vscode',
+    loadSnapshot: async () => result(await call('snapshot')),
+    linkSession: async body => result(await call('link', body)),
+    unlinkSession: async identity => result(await call('unlink', identity)),
+    async copyText(text) {
+      const message = await call('copyText', { text });
+      if (!message.ok) throw new Error(message.error || '클립보드에 복사하지 못했습니다.');
+    },
+    openLink(href) {
+      void call('openExternal', { href });
+      return true;
+    },
+    readSetting: key => settings()[key] ?? null,
+    writeSetting(key, value) {
+      api.setState({ ...settings(), [key]: String(value) });
+    }
+  };
+}
+
+export function createDashboardTransport(scope = globalThis) {
+  if (typeof scope.acquireVsCodeApi === 'function') return webviewTransport(scope.acquireVsCodeApi(), scope);
+  return browserTransport(scope);
 }
 
 export function getRelatedIds(item) {
@@ -143,6 +227,10 @@ export function getAwaitingApprovalGate(run) {
   return next?.owner === 'human' && next.status === 'pending' ? next : null;
 }
 
+function hasRuns(workspace) {
+  return (workspace?.runs?.length ?? 0) > 0;
+}
+
 function isApprovalWaiting(run) {
   return getAwaitingApprovalGate(run) !== null;
 }
@@ -180,11 +268,11 @@ export function getSessionGridItems(snapshot, {
       run: sessionRun(workspace, session)
     })))
     .filter(({ session }) => host === 'all' || session.host === host)
-    .filter(({ session, run }) => {
+    .filter(({ workspace, session, run }) => {
       if (filter === 'approval') return isApprovalWaiting(run);
       if (filter === 'question') return (session.pendingQuestions ?? []).length > 0;
       if (filter === 'failed') return isSessionFailed(session, run);
-      if (filter === 'unlinked') return !run;
+      if (filter === 'unlinked') return !run && hasRuns(workspace);
       return filter === 'all';
     });
 
@@ -338,11 +426,11 @@ function renderWorkspaceList() {
   }
 }
 
-function attentionType(session, run) {
+function attentionType(session, run, workspace) {
   if (isApprovalWaiting(run)) return 'approval';
   if ((session.pendingQuestions ?? []).length) return 'question';
   if (isSessionFailed(session, run)) return 'failed';
-  return run ? 'normal' : 'unlinked';
+  return run || !hasRuns(workspace) ? 'normal' : 'unlinked';
 }
 
 function renderCardPhases(run) {
@@ -393,9 +481,9 @@ function renderCardVerification(run) {
 }
 
 function renderSessionCard(item) {
-  const { session, run } = item;
+  const { workspace, session, run } = item;
   const selected = sessionKey(session) === state.sessionKey;
-  const attention = attentionType(session, run);
+  const attention = attentionType(session, run, workspace);
   const card = node('article', `session-card attention-${attention}${selected ? ' is-selected' : ''}`);
   const header = node('div', 'session-card-header');
   const hostMark = node('span', `host-mark host-${session.host}`, session.host === 'copilot' ? 'C' : session.host === 'claude' ? 'Cl' : 'X');
@@ -406,7 +494,7 @@ function renderSessionCard(item) {
   header.append(hostMark, identity, node('span', 'session-activity', formatTime(session.lastActivityAt)));
   card.append(header);
 
-  const runTitle = run ? run.title : 'run 미연결';
+  const runTitle = run ? run.title : hasRuns(workspace) ? 'run 미연결' : '하네스 run 없음';
   card.append(node('div', `session-card-run${run ? '' : ' is-unlinked'}`, runTitle));
   card.append(renderCardPhases(run));
 
@@ -427,7 +515,8 @@ function renderSessionCard(item) {
   const attentionLabel = attention === 'approval' ? '사람 승인 대기'
     : attention === 'question' ? `${session.pendingQuestions.length}개 응답 대기 질문`
       : attention === 'failed' ? '실패 기록 있음'
-        : attention === 'unlinked' ? 'run 미연결' : '주의 사항 없음';
+        : attention === 'unlinked' ? 'run 미연결'
+          : run ? '주의 사항 없음' : '세션 정보만 표시';
   card.append(node('span', 'session-card-attention-label', attentionLabel));
 
   const actions = node('div', 'session-card-actions');
@@ -436,6 +525,9 @@ function renderSessionCard(item) {
     const openInVscode = node('a', 'button button-quiet session-card-open-vscode',
       vscodeLink.opensSession ? 'VS Code에서 세션 열기' : 'VS Code 폴더 열기');
     openInVscode.href = vscodeLink.href;
+    openInVscode.addEventListener('click', event => {
+      if (transport.openLink(vscodeLink.href)) event.preventDefault();
+    });
     openInVscode.setAttribute('aria-label', vscodeLink.opensSession
       ? `VS Code 채팅에서 ${session.id} 세션 열기`
       : `VS Code에서 ${session.cwd} 폴더 열기`);
@@ -451,9 +543,7 @@ function renderSessionCard(item) {
     status.setAttribute('aria-live', 'polite');
     const copyCommand = button('button button-quiet session-card-copy-command', '명령 복사', async () => {
       try {
-        const clipboard = globalThis.navigator?.clipboard;
-        if (!clipboard?.writeText) throw new Error('이 브라우저에서 클립보드 복사를 지원하지 않습니다.');
-        await clipboard.writeText(resumeCommand);
+        await transport.copyText(resumeCommand);
         status.hidden = false;
         status.className = 'session-action-status';
         setText(status, '이어 하기 명령을 복사했습니다.');
@@ -734,7 +824,7 @@ function renderAttention(workspace, session, run) {
 
 function renderAssociationPanel(workspace, session, run) {
   const panel = $('association-panel');
-  if (!workspace || !session) {
+  if (!workspace || !session || !hasRuns(workspace)) {
     panel.hidden = true;
     return;
   }
@@ -1144,8 +1234,13 @@ function renderRun(workspace, session, run) {
     setHidden('detail-empty', false);
     setText($('detail-heading'), 'SDLC 실행');
     setText($('run-subtitle'), `${hostLabels[session.host] ?? '세션'} · ${session.id}`);
-    setText($('detail-empty').querySelector('p'), '연결된 run이 없습니다.');
-    setText($('detail-empty').querySelector('span:last-child'), '위에서 현재 워크스페이스의 run을 선택해 연결하세요.');
+    if (hasRuns(workspace)) {
+      setText($('detail-empty').querySelector('p'), '연결된 run이 없습니다.');
+      setText($('detail-empty').querySelector('span:last-child'), '위에서 현재 워크스페이스의 run을 선택해 연결하세요.');
+    } else {
+      setText($('detail-empty').querySelector('p'), '이 워크스페이스에는 하네스 run이 없습니다.');
+      setText($('detail-empty').querySelector('span:last-child'), '세션 정보만 표시합니다. 하네스로 run을 시작하면 진행 상태가 여기에 표시됩니다.');
+    }
     renderInspector([]);
     return;
   }
@@ -1197,9 +1292,9 @@ async function refreshDashboard() {
   state.refreshing = true;
   $('refresh-button').disabled = true;
   try {
-    const response = await fetch('/api/dashboard', { cache: 'no-store' });
+    const response = await transport.loadSnapshot();
     if (!response.ok) throw new Error(`대시보드 API 응답 오류 (${response.status})`);
-    const snapshot = await response.json();
+    const snapshot = response.value;
     if (!snapshot || !Array.isArray(snapshot.workspaces) || !Array.isArray(snapshot.warnings)) {
       throw new Error('대시보드 API 데이터 형식이 올바르지 않습니다.');
     }
@@ -1224,20 +1319,12 @@ function scheduleRefresh() {
 }
 
 function readStoredRefreshInterval() {
-  try {
-    return normalizeRefreshInterval(window.localStorage.getItem(REFRESH_INTERVAL_STORAGE_KEY));
-  } catch {
-    return DEFAULT_REFRESH_INTERVAL_MS;
-  }
+  return normalizeRefreshInterval(transport.readSetting(REFRESH_INTERVAL_STORAGE_KEY));
 }
 
 function setRefreshInterval(value) {
   state.refreshIntervalMs = normalizeRefreshInterval(value);
-  try {
-    window.localStorage.setItem(REFRESH_INTERVAL_STORAGE_KEY, String(state.refreshIntervalMs));
-  } catch {
-    // Storage can be unavailable in private windows; the choice still applies to this page.
-  }
+  transport.writeSetting(REFRESH_INTERVAL_STORAGE_KEY, state.refreshIntervalMs);
   if (state.snapshot && $('dashboard-error').hidden) setConnectedStatus($('refresh-status'), new Date(), state.refreshIntervalMs);
   scheduleRefresh();
 }
@@ -1253,16 +1340,11 @@ async function submitAssociation(remove = false) {
   try {
     let response;
     if (remove) {
-      const query = new URLSearchParams({ host: session.host, sessionId: session.id });
-      response = await fetch(`/api/associations?${query}`, { method: 'DELETE' });
+      response = await transport.unlinkSession({ host: session.host, sessionId: session.id });
     } else {
       const runId = $('run-select').value;
       if (!runId) throw new Error('먼저 연결할 run을 선택하세요.');
-      response = await fetch('/api/associations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ host: session.host, sessionId: session.id, runId })
-      });
+      response = await transport.linkSession({ host: session.host, sessionId: session.id, runId });
     }
     if (!response.ok) throw new Error(`세션 연결을 저장하지 못했습니다 (${response.status}).`);
     renderError('');
@@ -1275,6 +1357,7 @@ async function submitAssociation(remove = false) {
 }
 
 function initialize() {
+  transport = createDashboardTransport(globalThis);
   const intervalSelect = $('refresh-interval');
   intervalSelect.replaceChildren(...REFRESH_INTERVAL_OPTIONS.map(option => {
     const node = document.createElement('option');
